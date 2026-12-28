@@ -116,7 +116,7 @@ PALETTES["accum"] = {
     "ticks": [1, 10, 50, 100, 300],
 }
 
-# CAMS organic matter AOD at 550 nm: 0 .. 5 colour scale (top class is 5 and above)
+# CAMS total and organic matter AOD at 550 nm: 0 .. 5 colour scale (top class is 5 and above)
 PALETTES["aod"] = {
     "unit": "",
     "edges": [0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5],
@@ -450,16 +450,18 @@ def write_cams(path, data_dir):
     if c is None:
         raise RuntimeError(f"{path.name} was written for another region; refresh the cache")
     steps = c["steps"]
-    file = f"data/cams_{run:%Y%m%d%H}_aod.bin.gz"
-    (data_dir.parent / file).write_bytes(gz(c["aod_q"]))                  # uint8, steps x ny x nx, 0.02 per count
+    files = {"aod": f"data/cams_{run:%Y%m%d%H}_aod.bin.gz", "aodom": f"data/cams_{run:%Y%m%d%H}_aodom.bin.gz"}
+    (data_dir.parent / files["aod"]).write_bytes(gz(c["total_q"]))        # uint8, steps x ny x nx, 0.02 per count
+    (data_dir.parent / files["aodom"]).write_bytes(gz(c["organic_q"]))
+    fields = {"aod": c["total_q"] * cams.STEP_Q, "aodom": c["organic_q"] * cams.STEP_Q}
     return {
-        "label": "CAMS", "long": "CAMS global forecast (organic matter AOD)",
+        "label": "CAMS", "long": "CAMS global forecast (aerosol optical depth)",
         "run": int(run.timestamp()), "steps": steps,
         "valid": [int(run.timestamp()) + s * 3600 for s in steps],
         "interval": [0] + [b - a for a, b in zip(steps, steps[1:])],
-        "files": {"aod": file},
-        "shading": [{"value": "aod", "label": "Organic matter AOD 550 nm"}],
-        "sg": {pl["id"]: timeseries.aod_series(c["aod_q"] * cams.STEP_Q, GRID, pl) for pl in timeseries.load_places(GRID)},
+        "files": files,
+        "shading": [{"value": "aod", "label": "Total AOD 550 nm"}, {"value": "aodom", "label": "Organic matter AOD 550 nm"}],
+        "sg": {pl["id"]: timeseries.aod_series(fields, GRID, pl) for pl in timeseries.load_places(GRID)},
     }
 
 

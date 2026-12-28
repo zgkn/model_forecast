@@ -1,4 +1,4 @@
-"""Latest CAMS global forecast of organic matter aerosol optical depth (550 nm).
+"""Latest CAMS global forecast of the total and the organic matter aerosol optical depth (550 nm).
 
 Same source and request as the AOD_PM project: dataset cams-global-atmospheric-composition-forecasts from
 the Atmosphere Data Store (ADS) through `cdsapi` (credentials in ~/.cdsapirc: url
@@ -23,13 +23,15 @@ import pandas as pd
 import xarray as xr
 
 DATASET = "cams-global-atmospheric-composition-forecasts"
-VARIABLE = "organic_matter_aerosol_optical_depth_550nm"
-AOD_VAR_CANDIDATES = ("omaod550", VARIABLE)
+TOTAL = "total_aerosol_optical_depth_550nm"
+ORGANIC = "organic_matter_aerosol_optical_depth_550nm"
+VARIABLES = [TOTAL, ORGANIC]          # both come in the one request
+FIELDS = {"total": ("aod550", TOTAL), "organic": ("omaod550", ORGANIC)}   # cache key -> NetCDF variable names (short, long)
 CYCLE_HOURS = (0, 12)                 # forecast cycles per day (UTC)
 LEADTIME_HOURS = list(range(0, 121, 3))
 STEP_Q = 0.02                         # AOD per count of the stored uint8 (0 .. 5.1)
 MARGIN = 1.0                          # degrees requested beyond the region, for the interpolation
-FORMAT = 1                            # bump when the cache layout changes
+FORMAT = 2                            # bump when the cache layout changes (1 held the organic matter AOD only)
 
 
 @dataclass(frozen=True)
@@ -75,7 +77,7 @@ def build_request(cycle, grid):
     """cdsapi request for one cycle; area is [North, West, South, East]."""
     date = cycle.strftime("%Y-%m-%d")
     return {
-        "variable": [VARIABLE],
+        "variable": VARIABLES,
         "date": [f"{date}/{date}"],
         "time": [cycle.strftime("%H:%M")],
         "leadtime_hour": [str(h) for h in LEADTIME_HOURS],
@@ -118,33 +120,40 @@ def _valid_times(ds, n):
     return pd.DatetimeIndex(v)
 
 
+def _field(ds, names, grid, key):
+    """(valid times, float array (steps, ny, nx) on the map grid) of one AOD variable of the opened file."""
+    var = next((n for n in names if n in ds.data_vars), None)
+    if var is None:
+        raise RuntimeError(f"no {key} AOD variable among {list(ds.data_vars)}")
+    da = ds[var]
+    lat = next(d for d in ("latitude", "lat") if d in da.dims)
+    lon = next(d for d in ("longitude", "lon") if d in da.dims)
+    other = [d for d in da.dims if d not in (lat, lon)]
+    keep = max(other, key=lambda d: da.sizes[d]) if other else None
+    for d in other:                       # drop size-1 reference-time style dimensions
+        if d != keep:
+            da = da.isel({d: 0})
+    if keep is None:
+        da = da.expand_dims("step")
+        keep = "step"
+    valid = _valid_times(ds, da.sizes[keep])
+    da = da.transpose(keep, lat, lon).sortby(lat).sortby(lon)
+    lons = da[lon].values
+    if lons.min() < 0 <= grid.lon_w:      # file in -180..180, grid in 0..360 terms: shift
+        da = da.assign_coords({lon: (da[lon] % 360)}).sortby(lon)
+    return valid, da.interp({lat: grid.lats()[::-1], lon: grid.lons()}, method="linear").values[:, ::-1, :]
+
+
 def read_forecast(path, grid):
-    """(valid times, AOD float32 (steps, ny, nx)) on the map grid, sorted by valid time."""
+    """(valid times, {'total': ..., 'organic': ...} float32 (steps, ny, nx) on the map grid), sorted by valid time."""
+    out, valid = {}, None
     with xr.open_dataset(path) as ds:
-        var = next((n for n in AOD_VAR_CANDIDATES if n in ds.data_vars), None)
-        if var is None:
-            raise RuntimeError(f"no organic matter AOD variable among {list(ds.data_vars)}")
-        da = ds[var]
-        lat = next(d for d in ("latitude", "lat") if d in da.dims)
-        lon = next(d for d in ("longitude", "lon") if d in da.dims)
-        other = [d for d in da.dims if d not in (lat, lon)]
-        keep = max(other, key=lambda d: da.sizes[d]) if other else None
-        for d in other:                       # drop size-1 reference-time style dimensions
-            if d != keep:
-                da = da.isel({d: 0})
-        if keep is None:
-            da = da.expand_dims("step")
-            keep = "step"
-        n = da.sizes[keep]
-        valid = _valid_times(ds, n)
-        da = da.transpose(keep, lat, lon).sortby(lat).sortby(lon)
-        lons = da[lon].values
-        if lons.min() < 0 <= grid.lon_w:      # file in -180..180, grid in 0..360 terms: shift
-            da = da.assign_coords({lon: (da[lon] % 360)}).sortby(lon)
-        out = da.interp({lat: grid.lats()[::-1], lon: grid.lons()}, method="linear").values[:, ::-1, :]
+        for key, names in FIELDS.items():
+            v, a = _field(ds, names, grid, key)
+            valid = v if valid is None else valid
+            out[key] = a
     order = np.argsort(valid.values)
-    out = np.nan_to_num(out[order].astype("float32"), nan=0.0)
-    return valid[order], out
+    return valid[order], {k: np.nan_to_num(a[order].astype("float32"), nan=0.0) for k, a in out.items()}
 
 
 def quantise(aod):
@@ -165,20 +174,21 @@ def newest_cached(cache_dir):
     return files[-1] if files else None
 
 
-def save_cache(path, steps, aod_q, grid):
+def save_cache(path, steps, fields_q, grid):
     path = Path(path)
     tmp = path.parent / (path.name + ".tmp")           # atomic: a killed download must not leave a corrupt file
     with open(tmp, "wb") as f:
-        np.savez_compressed(f, steps=np.array(steps, "int16"), aod=aod_q, region=grid.meta())
+        np.savez_compressed(f, steps=np.array(steps, "int16"), total=fields_q["total"], organic=fields_q["organic"],
+                            region=grid.meta())
     tmp.replace(path)
 
 
 def load_cache(path, grid):
-    """{'steps': [...], 'aod_q': uint8 (steps, ny, nx)} or None when written for another grid/layout."""
+    """{'steps': [...], 'total_q': ..., 'organic_q': ...} uint8 (steps, ny, nx), or None when written for another grid/layout."""
     z = np.load(path)
     if not np.array_equal(z["region"], grid.meta()):
         return None
-    return {"steps": z["steps"].tolist(), "aod_q": z["aod"]}
+    return {"steps": z["steps"].tolist(), "total_q": z["total"], "organic_q": z["organic"]}
 
 
 def fetch(cache_dir, grid, now=None, client=None, max_back=5, log=print):
@@ -205,16 +215,16 @@ def fetch(cache_dir, grid, now=None, client=None, max_back=5, log=print):
             with tempfile.TemporaryDirectory() as tmp:
                 target = Path(tmp) / "cams.nc"
                 client.retrieve(DATASET, build_request(cycle, grid)).download(str(target))
-                valid, aod = read_forecast(unwrap_if_zip(target), grid)
+                valid, fields = read_forecast(unwrap_if_zip(target), grid)
         except Exception as e:                     # not published yet, no credentials, queue problem, ...
             log(f"  not available: {e}")
             last = e
             continue
         hours = (valid - pd.Timestamp(cycle.replace(tzinfo=None))) / pd.Timedelta(hours=1)
         steps = [int(round(h)) for h in hours]
-        save_cache(cached, steps, quantise(aod), grid)
+        save_cache(cached, steps, {k: quantise(v) for k, v in fields.items()}, grid)
         _prune(cache_dir, cached, log)
-        log(f"CAMS cycle {cycle:%Y-%m-%d %H}Z cached ({len(steps)} steps, max AOD {aod.max():.2f})")
+        log(f"CAMS cycle {cycle:%Y-%m-%d %H}Z cached ({len(steps)} steps, max total AOD {fields['total'].max():.2f})")
         return cached
     raise RuntimeError(f"no CAMS cycle available in the last {max_back + 1}: {last}")
 

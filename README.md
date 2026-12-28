@@ -55,15 +55,18 @@ If the browser cannot load it there (for example ECMWF refuses cross-site reques
 chart on ECMWF Open Charts instead. The place and product are set at the top of `viewer.js` (`EPS`).
 Check ECMWF's terms for Open Charts for your use; the tab credits ECMWF Open Charts.
 
-## CAMS tab (organic matter AOD)
+## CAMS tab (total and organic matter AOD)
 
-A **CAMS** tab shows the CAMS global forecast of organic matter aerosol optical depth at 550 nm (a smoke signal),
-3-hourly out to +120 h. Colour scale 0 to 5 (top class 5 and above): bins at 0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5.
+A **CAMS** tab shows the CAMS global forecast of the aerosol optical depth at 550 nm, 3-hourly out to +120 h, with two
+shadings to choose from: **Total AOD** (all species together: smoke, dust, sea salt, sulphate, ...; the default) and
+**Organic matter AOD** (a smoke signal). Both use the same colour scale. Colour scale 0 to 5 (top class 5 and above): bins at 0.1, 0.2, 0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5.
 
 * `cams.py` downloads it the way the AOD_PM project does: dataset `cams-global-atmospheric-composition-forecasts`
   from the Atmosphere Data Store with `cdsapi`, the newest 00/12 UTC cycle first and older cycles as fallback.
   It is cut to the map region, interpolated from CAMS's ~0.4 degree grid onto the 0.25 degree map grid and cached
-  (`cache/cams_<cycle>.npz`, newest only, 0.02 AOD per count so 0 to 5.1 fits in a byte). The page file is ~60 KB.
+  (`cache/cams_<cycle>.npz`, newest only, 0.02 AOD per count so 0 to 5.1 fits in a byte). One request returns both
+  variables (`total_aerosol_optical_depth_550nm`, `organic_matter_aerosol_optical_depth_550nm`). Cached cycles from before
+  the total AOD was added hold the organic matter AOD only and are ignored and fetched again. Each page file is ~60 KB.
 * It needs an ADS key: add the repository secret **`CDSAPI_KEY`** (the key shown at
   https://ads.atmosphere.copernicus.eu/how-to-api once logged in) and accept the dataset's licence on the ADS site
   once. Locally put the key in `~/.cdsapirc` (`url: https://ads.atmosphere.copernicus.eu/api`, `key: ...`).
@@ -139,7 +142,7 @@ current tab; click or drag on the charts to move the time slider. The places:
 * **Remember:** the cells are 0.25 degree model grid cells (about 28 km), so a province maximum is a model-grid maximum,
   smoother than a station would see, and larger provinces have more cells to produce a high maximum.
 * IFS / AIFS: wind speed at 925 / 850 / 700 hPa, wind direction, rain per model interval (3 h IFS, 6 h AIFS) as bars,
-  rain total since +0 h, RH at 700 hPa. CAMS: organic matter AOD, and the IFS wind speed (925 / 850 / 700 hPa, any combination)
+  rain total since +0 h, RH at 700 hPa. CAMS: total AOD and organic matter AOD (one chart, two lines), and the IFS wind speed (925 / 850 / 700 hPa, any combination)
   and direction, shown for 925 and 850 hPa by default; the Flow menu does not change these charts. Chips above the charts choose what is drawn (at least one stays on); the choice and the tab
   are remembered in the browser.
 * The numbers are computed at build time (`timeseries.py`) and embedded in the page (about 5 KB per place and model), so

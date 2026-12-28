@@ -54,12 +54,12 @@ window.addEventListener("load", function () {
     return pending[key];
   }
 
-  function shadeKind() { return state.shade.indexOf("speed") === 0 ? "speed" : state.shade === "rain" ? "rain" : state.shade === "cdd" ? "cdd" : state.shade === "aod" ? "aod" : state.shade === "accum" ? "accum" : state.shade.indexOf("conv") === 0 ? "conv" : "rh"; }
+  function shadeKind() { return state.shade.indexOf("speed") === 0 ? "speed" : state.shade === "rain" ? "rain" : state.shade === "cdd" ? "cdd" : state.shade.indexOf("aod") === 0 ? "aod" : state.shade === "accum" ? "accum" : state.shade.indexOf("conv") === 0 ? "conv" : "rh"; }
   function shadeFile() { return state.shade === "rh" ? "rh" + M.rhLevel : state.shade === "accum" ? "rain" : state.shade; }
   function neededFiles() {                  // [model, file] pairs for the current frame
     var m = state.model, f;
     if (inCdd()) return [[m, "cdd"]];
-    f = state.shade === "aod" ? [[m, "aod"]] : [[m, shadeFile().replace(/^(speed|conv)/, "uv")]];
+    f = state.shade.indexOf("aod") === 0 ? [[m, state.shade]] : [[m, shadeFile().replace(/^(speed|conv)/, "uv")]];
     if (state.style !== "off" && !noFlow()) f.push([flowModel(), "uv" + state.level]);
     return f.filter(function (a, i) { return f.findIndex(function (b) { return b[0] === a[0] && b[1] === a[1]; }) === i; });
   }
@@ -505,7 +505,7 @@ window.addEventListener("load", function () {
     if (kind === "conv") return "Wind convergence at " + lvl(state.shade.replace("conv", "")) + " (10\u207b\u2075 s\u207b\u00b9)";
     if (kind === "rh") return "Relative humidity at " + M.rhLevel + " hPa (%)";
     if (kind === "cdd") return "Consecutive dry days: longest spell so far";
-    if (kind === "aod") return "Organic matter aerosol optical depth at 550 nm (CAMS)";
+    if (kind === "aod") return (state.shade === "aodom" ? "Organic matter aerosol" : "Total aerosol") + " optical depth at 550 nm (CAMS)";
     if (kind === "accum") {
       var w = accWindow();
       return w.partial ? "Rain accumulated over the first " + Math.round(w.have / 3600) + " h (mm)" :
@@ -568,7 +568,7 @@ window.addEventListener("load", function () {
         var v = field[Math.round(gy) * NX + Math.round(gx)];
         parts.push(state.shade.indexOf("conv") === 0 ? "convergence " + (v - CONV_OFF).toFixed(1) + " \u00d7 10\u207b\u2075 s\u207b\u00b9 at " + lvl(state.shade.replace("conv", "")) :
           state.shade.indexOf("speed") === 0 ? lvl(state.shade.replace("speed", "")) + " wind " + v.toFixed(0) + " kt" :
-          state.shade === "rain" ? v.toFixed(1) + " mm" : state.shade === "accum" ? v.toFixed(0) + " mm in " + (accWindow().partial ? "the first " + Math.round(accWindow().have / 3600) + " h" : state.accDays + " d") : state.shade === "aod" ? "organic matter AOD " + v.toFixed(2) : "RH " + v.toFixed(0) + "%");
+          state.shade === "rain" ? v.toFixed(1) + " mm" : state.shade === "accum" ? v.toFixed(0) + " mm in " + (accWindow().partial ? "the first " + Math.round(accWindow().have / 3600) + " h" : state.accDays + " d") : state.shade.indexOf("aod") === 0 ? (state.shade === "aodom" ? "organic matter AOD " : "AOD ") + v.toFixed(2) : "RH " + v.toFixed(0) + "%");
       }
     }
     ro.textContent = parts.join(" · "); ro.hidden = false;
@@ -714,9 +714,9 @@ window.addEventListener("load", function () {
   var SG_VARS = {
     nwp: M.levels.map(function (l) { return ["w" + l, lvl(l) + " wind"]; })
       .concat([["dir", "Wind direction"], ["rain", "Rain"], ["cum", "Rain total"], ["rh", "RH " + M.rhLevel + " hPa"]]),
-    cams: [["aod", "Organic matter AOD"]].concat(M.levels.map(function (l) { return ["w" + l, "IFS " + lvl(l) + " wind"]; }), [["dir", "IFS wind direction"]])
+    cams: [["aod", "Total AOD"], ["aodom", "Organic matter AOD"]].concat(M.levels.map(function (l) { return ["w" + l, "IFS " + lvl(l) + " wind"]; }), [["dir", "IFS wind direction"]])
   };
-  var SG_DEFAULT = { nwp: M.levels.map(function (l) { return "w" + l; }).concat(["rain", "rh"]), cams: ["aod", "w" + M.levels[0], "w" + M.levels[1], "dir"] };
+  var SG_DEFAULT = { nwp: M.levels.map(function (l) { return "w" + l; }).concat(["rain", "rh"]), cams: ["aod", "aodom", "w" + M.levels[0], "w" + M.levels[1], "dir"] };
   var sgSel = {};
   try { sgSel = JSON.parse(localStorage.getItem("wv-sg-vars") || "{}") || {}; } catch (e) { sgSel = {}; }
   function sgGroup() { return M.models[state.model].shading ? "cams" : "nwp"; }
@@ -754,7 +754,10 @@ window.addEventListener("load", function () {
     var specs = [], tag = sgStat === "max" ? " · max of cells" : "";
     if (d.shading) {                        // CAMS: its AOD, and the wind of the model it borrows
       var f = d.flowFrom && M.models[d.flowFrom], fs = sgOf(f);
-      if (has("aod")) specs.push({ title: "Organic matter AOD at 550 nm" + tag, kind: "line", floor: 1, series: [{ cls: "sg-aod", t: d.valid, v: s.aod }] });
+      var aodSeries = [];                    // total and organic matter AOD share one chart
+      if (has("aod")) aodSeries.push({ cls: "sg-aod", sw: "swaod", label: "Total", t: d.valid, v: s.aod });
+      if (has("aodom") && s.aodom) aodSeries.push({ cls: "sg-l3", sw: "sw3", label: "Organic matter", t: d.valid, v: s.aodom });
+      if (aodSeries.length) specs.push({ title: (aodSeries.length > 1 ? "AOD" : aodSeries[0].label + " AOD") + " at 550 nm" + tag, kind: "line", floor: 1, series: aodSeries });
       var wl = M.levels.filter(function (l) { return has("w" + l); });
       if (fs && wl.length) specs.push({ title: f.label + " wind speed (kt)" + tag, kind: "line", floor: 10,
         series: wl.map(function (l) { var i = M.levels.indexOf(l); return { cls: "sg-l" + (i + 1), sw: "sw" + (i + 1), label: lvl(l), t: f.valid, v: fs.speed[l] }; }) });
@@ -889,7 +892,8 @@ window.addEventListener("load", function () {
   function sgText(i) {
     var d = M.models[state.model], s = sgOf(d), p = [fmt(d.valid[i], { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) + "Z"];
     if (d.shading) {
-      p.push("AOD " + s.aod[i].toFixed(2));
+      if (sgChosen().indexOf("aod") >= 0) p.push("total AOD " + s.aod[i].toFixed(2));
+      if (sgChosen().indexOf("aodom") >= 0 && s.aodom) p.push("organic matter AOD " + s.aodom[i].toFixed(2));
       var f = d.flowFrom && M.models[d.flowFrom], fs = sgOf(f), j = fs ? f.valid.indexOf(d.valid[i]) : -1;
       var chosen = sgChosen(), wl = M.levels.filter(function (l) { return chosen.indexOf("w" + l) >= 0; });
       if (j >= 0) (wl.length ? wl : chosen.indexOf("dir") >= 0 ? [M.levels[0]] : []).forEach(function (l) {

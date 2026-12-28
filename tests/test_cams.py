@@ -20,22 +20,23 @@ def aod_field(lats, lons, steps):
     return np.stack([0.05 * la + 0.02 * (lo - 100) + 0.1 * k for k in range(steps)]).astype("float32")
 
 
-def synthetic(layout, path, name="omaod550", lon_shift=0.0):
+def synthetic(layout, path, names=("aod550", "omaod550"), lon_shift=0.0):
     lats = np.arange(11.5, -1.6, -0.4)                     # native-like 0.4 degree grid, north to south, with margin
     lons = np.arange(98.4, 107.7, 0.4) + lon_shift
-    data = aod_field(lats, lons - lon_shift, len(HOURS))
+    total = aod_field(lats, lons - lon_shift, len(HOURS))
+    data = {names[0]: total, names[1]: 0.5 * total}         # organic matter is half of the total here
     ref = np.datetime64("2026-10-30T12:00")
     lead = np.array(HOURS, dtype="timedelta64[h]").astype("timedelta64[ns]")
     valid = ref + lead
     if layout == "period":                                  # reference time + forecast_period
-        ds = xr.Dataset({name: (("forecast_period", "latitude", "longitude"), data)},
+        ds = xr.Dataset({n: (("forecast_period", "latitude", "longitude"), a) for n, a in data.items()},
                         coords={"forecast_period": lead, "latitude": lats, "longitude": lons,
                                 "forecast_reference_time": ref})
     elif layout == "valid_dim":                             # one flat valid_time dimension
-        ds = xr.Dataset({name: (("valid_time", "latitude", "longitude"), data)},
+        ds = xr.Dataset({n: (("valid_time", "latitude", "longitude"), a) for n, a in data.items()},
                         coords={"valid_time": valid, "latitude": lats, "longitude": lons})
     else:                                                   # 2-D valid_time (reference x lead), size-1 reference dim
-        ds = xr.Dataset({name: (("forecast_reference_time", "forecast_period", "latitude", "longitude"), data[None])},
+        ds = xr.Dataset({n: (("forecast_reference_time", "forecast_period", "latitude", "longitude"), a[None]) for n, a in data.items()},
                         coords={"forecast_reference_time": [ref], "forecast_period": lead,
                                 "valid_time": (("forecast_reference_time", "forecast_period"), valid[None]),
                                 "latitude": lats, "longitude": lons})
@@ -51,7 +52,7 @@ def test_latest_cycles():
 
 def test_request_matches_the_aod_pm_project():
     r = cams.build_request(CYCLE, GRID)
-    assert r["variable"] == ["organic_matter_aerosol_optical_depth_550nm"]
+    assert r["variable"] == ["total_aerosol_optical_depth_550nm", "organic_matter_aerosol_optical_depth_550nm"]   # one request, both fields
     assert r["date"] == ["2026-10-30/2026-10-30"] and r["time"] == ["12:00"] and r["type"] == ["forecast"]
     assert r["leadtime_hour"][0] == "0" and r["leadtime_hour"][-1] == "120" and len(r["leadtime_hour"]) == 41
     assert r["area"] == [11.0, 99.0, -1.0, 107.0]            # N, W, S, E with a 1 degree margin
@@ -62,17 +63,26 @@ def test_request_matches_the_aod_pm_project():
 def test_read_forecast_any_time_layout_and_regrid_is_exact(tmp_path, layout):
     p = tmp_path / "f.nc"
     synthetic(layout, p)
-    valid, aod = cams.read_forecast(p, GRID)
+    valid, fields = cams.read_forecast(p, GRID)
+    aod = fields["total"]
     assert list(valid) == [pd.Timestamp("2026-10-30 12:00") + pd.Timedelta(hours=h) for h in HOURS]
     assert aod.shape == (4, GRID.ny, GRID.nx)
     lat, lon = GRID.lats()[3], GRID.lons()[5]                # row 3 is north -> south, so lat falls with the row
     assert aod[2, 3, 5] == pytest.approx(0.05 * lat + 0.02 * (lon - 100) + 0.2, abs=1e-4)
+    assert fields["organic"][2, 3, 5] == pytest.approx(aod[2, 3, 5] / 2, abs=1e-4)
 
 
 def test_long_variable_name_and_0_360_longitudes(tmp_path):
     p = tmp_path / "f.nc"
-    synthetic("period", p, name="organic_matter_aerosol_optical_depth_550nm")
-    assert cams.read_forecast(p, GRID)[1].shape[0] == 4
+    synthetic("period", p, names=(cams.TOTAL, cams.ORGANIC))
+    assert cams.read_forecast(p, GRID)[1]["total"].shape[0] == 4
+
+
+def test_a_file_without_the_organic_matter_field_is_an_error(tmp_path):
+    p = tmp_path / "f.nc"
+    synthetic("period", p, names=("aod550", "something_else"))
+    with pytest.raises(RuntimeError, match="no organic AOD variable"):
+        cams.read_forecast(p, GRID)
 
 
 def test_quantise_saturates_at_the_top_of_the_scale():
@@ -125,7 +135,8 @@ def test_fetch_walks_back_to_a_published_cycle_unzips_and_prunes(tmp_path):
     assert [p.name for p in cache.iterdir()] == ["cams_2026103000.npz"]          # older cache deleted
     c = cams.load_cache(path, GRID)
     assert c["steps"] == [12, 15, 18, 21] or c["steps"] == [0, 3, 6, 9]
-    assert c["aod_q"].shape == (4, GRID.ny, GRID.nx) and c["aod_q"].dtype == np.uint8
+    assert c["total_q"].shape == (4, GRID.ny, GRID.nx) and c["total_q"].dtype == np.uint8
+    assert np.all(c["organic_q"] <= c["total_q"]) and c["organic_q"].max() > 0
 
 
 def test_fetch_steps_are_hours_after_the_cycle(tmp_path):
@@ -152,6 +163,15 @@ def test_nothing_available_is_an_error(tmp_path):
 
 def test_cache_for_another_grid_is_not_used(tmp_path):
     p = tmp_path / "cams_2026103012.npz"
-    cams.save_cache(p, [0, 3], np.zeros((2, GRID.ny, GRID.nx), "uint8"), GRID)
+    z = np.zeros((2, GRID.ny, GRID.nx), "uint8")
+    cams.save_cache(p, [0, 3], {"total": z, "organic": z}, GRID)
     assert cams.load_cache(p, GRID) is not None
     assert cams.load_cache(p, cams.Grid(10.0, 0.0, 100.0, 107.0, 0.5)) is None
+
+
+def test_a_cache_with_the_organic_matter_only_layout_is_not_used(tmp_path):
+    p = tmp_path / "cams_2026103012.npz"
+    old_meta = GRID.meta().copy()
+    old_meta[-1] = 1                                          # layout 1 held the organic matter AOD alone
+    np.savez_compressed(p, steps=np.array([0, 3], "int16"), aod=np.zeros((2, GRID.ny, GRID.nx), "uint8"), region=old_meta)
+    assert cams.load_cache(p, GRID) is None

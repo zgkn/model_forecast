@@ -132,7 +132,8 @@ def nwp_series(u, v, rh, tp, grid, levels, place):
     return out
 
 
-def aod_series(aod, grid, place):
-    """CAMS organic matter AOD (steps, ny, nx) -> mean and max per step."""
+def aod_series(fields, grid, place):
+    """CAMS AOD fields {name: (steps, ny, nx)} -> {"mean": {name: [...]}, "max": {name: [...]}} per step."""
     area = _Area(place["w"])
-    return {"mean": {"aod": np.round(area.mean(aod), 2).tolist()}, "max": {"aod": np.round(area.max(aod), 2).tolist()}}
+    return {"mean": {k: np.round(area.mean(a), 2).tolist() for k, a in fields.items()},
+            "max": {k: np.round(area.max(a), 2).tolist() for k, a in fields.items()}}

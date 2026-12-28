@@ -198,7 +198,7 @@ body.wv-eps-view .leaflet-control-container { display: none !important; }
 #wv-sg-chart .sg-line { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
 #wv-sg-chart .sg-l1 { stroke: var(--sg-1); } #wv-sg-chart .sg-l2 { stroke: var(--sg-2); } #wv-sg-chart .sg-l3 { stroke: var(--sg-3); } #wv-sg-chart .sg-l4 { stroke: var(--sg-4); }
 #wv-sg-chart .sg-bar { fill: var(--sg-bar); } #wv-sg-chart .sg-bar-line { stroke: var(--sg-bar); } #wv-sg-chart .sg-rh { stroke: var(--sg-rh); } #wv-sg-chart .sg-aod { stroke: var(--sg-aod); }
-#wv-sg-chart .sw1 { fill: var(--sg-1); } #wv-sg-chart .sw2 { fill: var(--sg-2); } #wv-sg-chart .sw3 { fill: var(--sg-3); } #wv-sg-chart .sw4 { fill: var(--sg-4); }
+#wv-sg-chart .swaod { fill: var(--sg-aod); } #wv-sg-chart .sw1 { fill: var(--sg-1); } #wv-sg-chart .sw2 { fill: var(--sg-2); } #wv-sg-chart .sw3 { fill: var(--sg-3); } #wv-sg-chart .sw4 { fill: var(--sg-4); }
 #wv-sg-chart .sg-now { stroke: var(--wv-ink); stroke-width: 1.2; }
 #wv-sg-chart .sg-hover { stroke: var(--wv-ink-2); stroke-width: 1; stroke-dasharray: 3 2; }
 body.wv-eps-view #wv-sg { display: none !important; }

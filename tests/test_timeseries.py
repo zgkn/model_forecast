@@ -129,9 +129,10 @@ def test_aod_series():
     aod[:, 6:8, 3:5] = np.array([0.5, 1.0, 1.5])[:, None, None]
     aod[:, 6, 3] = np.array([2.0, 2.0, 3.0])                # one hot cell
     aod[:, 0, 0] = 5                                        # outside the place, must not count
-    out = ts.aod_series(aod, GRID, box_place())
-    assert out["max"] == {"aod": [2.0, 2.0, 3.0]}
+    out = ts.aod_series({"aod": aod, "aodom": aod / 2}, GRID, box_place())
+    assert out["max"] == {"aod": [2.0, 2.0, 3.0], "aodom": [1.0, 1.0, 1.5]}
     assert out["mean"]["aod"] == [pytest.approx(0.88, abs=0.01), pytest.approx(1.25, abs=0.01), pytest.approx(1.88, abs=0.01)]
+    assert out["mean"]["aodom"] == [pytest.approx(0.44, abs=0.01), pytest.approx(0.62, abs=0.01), pytest.approx(0.94, abs=0.01)]
 
 
 def test_the_shipped_places_are_valid_on_the_real_grid():
